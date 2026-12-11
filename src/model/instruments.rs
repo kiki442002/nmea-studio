@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::protocols::iec61162_450;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProtocolMode {
     Nmea0183Only,
@@ -426,6 +428,18 @@ impl InstrumentTemplate {
             Self::CustomBlank => "🛠 Custom Blank Instrument (All 0183 / N2K)",
         }
     }
+
+    pub fn id_prefix(&self) -> &'static str {
+        match self {
+            Self::GpsGnss => "inst-gnss",
+            Self::GyroCompass => "inst-gyro",
+            Self::WindWeather => "inst-wind",
+            Self::DepthSpeedLog => "inst-depth",
+            Self::AutopilotNav => "inst-nav",
+            Self::EngineBatteryRudder => "inst-engine",
+            Self::CustomBlank => "inst-custom",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -436,6 +450,8 @@ pub struct Instrument {
     pub enabled: bool,
     pub protocol_mode: ProtocolMode,
     pub talker_id: String,
+    #[serde(default)]
+    pub iec_61162_450_sfi: String,
     pub sentences_0183: Vec<SentenceSchedule>,
     pub n2k_source_addr: u8,
     pub n2k_wire_format: N2kWireFormat,
@@ -449,6 +465,15 @@ pub struct Instrument {
 }
 
 impl Instrument {
+    /// Returns this instrument's IEC 61162-450 SFI, falling back to `<Talker>0001` if unset.
+    pub fn resolved_iec450_sfi(&self) -> String {
+        let trimmed = self.iec_61162_450_sfi.trim();
+        if trimmed.is_empty() {
+            iec61162_450::default_sfi_for_talker(&self.talker_id)
+        } else {
+            trimmed.to_ascii_uppercase()
+        }
+    }
     /// Returns the dedicated pictogram for this instrument based on its category/ID/name.
     pub fn icon(&self) -> &'static str {
         let lower = format!("{} {} {}", self.id, self.category, self.name).to_lowercase();
@@ -496,6 +521,7 @@ impl Instrument {
             enabled: true,
             protocol_mode: ProtocolMode::Nmea0183Only,
             talker_id: "II".to_string(),
+            iec_61162_450_sfi: iec61162_450::format_sfi("II", id_num),
             sentences_0183: Sentence0183Kind::ALL
                 .iter()
                 .map(|&kind| SentenceSchedule {
@@ -526,68 +552,65 @@ impl Instrument {
     /// Creates an instrument from a NemaStudio-style device template (`GPS`, `Gyro`, `Wind`, `Depth`, `Autopilot`, `Engine`, or `CustomBlank`).
     pub fn from_template(template: InstrumentTemplate, id_num: usize) -> Self {
         let defaults = Self::default_instruments();
-        match template {
+        let mut inst = match template {
             InstrumentTemplate::GpsGnss => {
                 let mut inst = defaults[0].clone();
-                inst.id = format!("inst-gnss-{}", id_num);
-                if id_num > 1 {
-                    inst.name = format!("GNSS / GPS Receiver #{}", id_num);
-                }
+                inst.id = format!("{}-{}", template.id_prefix(), id_num);
+                inst.name = format!("GNSS / GPS Receiver #{}", id_num);
                 inst
             }
             InstrumentTemplate::GyroCompass => {
                 let mut inst = defaults[1].clone();
-                inst.id = format!("inst-gyro-{}", id_num);
-                if id_num > 1 {
-                    inst.name = format!("Gyro / Attitude Compass #{}", id_num);
-                }
+                inst.id = format!("{}-{}", template.id_prefix(), id_num);
+                inst.name = format!("Gyro / Attitude Compass #{}", id_num);
                 inst
             }
             InstrumentTemplate::WindWeather => {
                 let mut inst = defaults[2].clone();
-                inst.id = format!("inst-wind-{}", id_num);
-                if id_num > 1 {
-                    inst.name = format!("Masthead Wind & Weather #{}", id_num);
-                }
+                inst.id = format!("{}-{}", template.id_prefix(), id_num);
+                inst.name = format!("Masthead Wind & Weather #{}", id_num);
                 inst
             }
             InstrumentTemplate::DepthSpeedLog => {
                 let mut inst = defaults[3].clone();
-                inst.id = format!("inst-depth-{}", id_num);
-                if id_num > 1 {
-                    inst.name = format!("Echo Sounder & Speed Log #{}", id_num);
-                }
+                inst.id = format!("{}-{}", template.id_prefix(), id_num);
+                inst.name = format!("Echo Sounder & Speed Log #{}", id_num);
                 inst
             }
             InstrumentTemplate::AutopilotNav => {
                 let mut inst = defaults[4].clone();
-                inst.id = format!("inst-nav-{}", id_num);
-                if id_num > 1 {
-                    inst.name = format!("Autopilot & Route Plotter #{}", id_num);
-                }
+                inst.id = format!("{}-{}", template.id_prefix(), id_num);
+                inst.name = format!("Autopilot & Route Plotter #{}", id_num);
                 inst
             }
             InstrumentTemplate::EngineBatteryRudder => {
                 let mut inst = defaults[5].clone();
-                inst.id = format!("inst-engine-{}", id_num);
-                if id_num > 1 {
-                    inst.name = format!("Engine, Rudder & Battery #{}", id_num);
-                }
+                inst.id = format!("{}-{}", template.id_prefix(), id_num);
+                inst.name = format!("Engine, Rudder & Battery #{}", id_num);
                 inst
             }
             InstrumentTemplate::CustomBlank => Self::new_custom(id_num),
+        };
+        inst.iec_61162_450_sfi = iec61162_450::format_sfi(&inst.talker_id, id_num);
+        if id_num > 1 && template != InstrumentTemplate::CustomBlank {
+            inst.n2k_source_addr = inst
+                .n2k_source_addr
+                .saturating_add((id_num - 1) as u8)
+                .min(250);
         }
+        inst
     }
 
     pub fn default_instruments() -> Vec<Self> {
         vec![
             Self {
                 id: "inst-gnss".to_string(),
-                name: "GNSS / GPS Receiver".to_string(),
+                name: "GNSS / GPS Receiver #1".to_string(),
                 category: "Position & Time".to_string(),
                 enabled: true,
                 protocol_mode: ProtocolMode::Nmea0183Only,
                 talker_id: "GP".to_string(),
+                iec_61162_450_sfi: "GP0001".to_string(),
                 sentences_0183: vec![
                     SentenceSchedule { kind: Sentence0183Kind::RMC, enabled: true, interval_sec: 1.0, elapsed_sec: 0.0 },
                     SentenceSchedule { kind: Sentence0183Kind::GGA, enabled: true, interval_sec: 1.0, elapsed_sec: 0.2 },
@@ -612,11 +635,12 @@ impl Instrument {
             },
             Self {
                 id: "inst-gyro".to_string(),
-                name: "Gyro / Attitude Compass".to_string(),
+                name: "Gyro / Attitude Compass #1".to_string(),
                 category: "Heading & Attitude".to_string(),
                 enabled: true,
                 protocol_mode: ProtocolMode::Nmea0183Only,
                 talker_id: "HC".to_string(),
+                iec_61162_450_sfi: "HC0001".to_string(),
                 sentences_0183: vec![
                     SentenceSchedule { kind: Sentence0183Kind::HDT, enabled: true, interval_sec: 0.5, elapsed_sec: 0.0 },
                     SentenceSchedule { kind: Sentence0183Kind::HDG, enabled: true, interval_sec: 1.0, elapsed_sec: 0.2 },
@@ -638,11 +662,12 @@ impl Instrument {
             },
             Self {
                 id: "inst-wind".to_string(),
-                name: "Masthead Wind & Weather".to_string(),
+                name: "Masthead Wind & Weather #1".to_string(),
                 category: "Wind & Meteo".to_string(),
                 enabled: true,
                 protocol_mode: ProtocolMode::Nmea0183Only,
                 talker_id: "WI".to_string(),
+                iec_61162_450_sfi: "WI0001".to_string(),
                 sentences_0183: vec![
                     SentenceSchedule { kind: Sentence0183Kind::MWVApparent, enabled: true, interval_sec: 0.5, elapsed_sec: 0.0 },
                     SentenceSchedule { kind: Sentence0183Kind::MWVTrue, enabled: true, interval_sec: 1.0, elapsed_sec: 0.3 },
@@ -669,11 +694,12 @@ impl Instrument {
             },
             Self {
                 id: "inst-depth-log".to_string(),
-                name: "Echo Sounder & Speed Log".to_string(),
+                name: "Echo Sounder & Speed Log #1".to_string(),
                 category: "Depth & Water Speed".to_string(),
                 enabled: true,
                 protocol_mode: ProtocolMode::Nmea0183Only,
                 talker_id: "SD".to_string(),
+                iec_61162_450_sfi: "SD0001".to_string(),
                 sentences_0183: vec![
                     SentenceSchedule { kind: Sentence0183Kind::DPT, enabled: true, interval_sec: 1.0, elapsed_sec: 0.1 },
                     SentenceSchedule { kind: Sentence0183Kind::DBT, enabled: true, interval_sec: 1.0, elapsed_sec: 0.3 },
@@ -697,11 +723,12 @@ impl Instrument {
             },
             Self {
                 id: "inst-nav-ap".to_string(),
-                name: "Autopilot & Route Plotter".to_string(),
+                name: "Autopilot & Route Plotter #1".to_string(),
                 category: "Navigation & Route".to_string(),
                 enabled: true,
                 protocol_mode: ProtocolMode::Nmea0183Only,
                 talker_id: "EC".to_string(),
+                iec_61162_450_sfi: "EC0001".to_string(),
                 sentences_0183: vec![
                     SentenceSchedule { kind: Sentence0183Kind::RMB, enabled: true, interval_sec: 1.0, elapsed_sec: 0.1 },
                     SentenceSchedule { kind: Sentence0183Kind::APB, enabled: true, interval_sec: 1.0, elapsed_sec: 0.3 },
@@ -724,11 +751,12 @@ impl Instrument {
             },
             Self {
                 id: "inst-engine".to_string(),
-                name: "Engine, Rudder & Battery Gateway".to_string(),
+                name: "Engine, Rudder & Battery Gateway #1".to_string(),
                 category: "Propulsion & Electrical".to_string(),
                 enabled: true,
                 protocol_mode: ProtocolMode::Nmea0183Only,
                 talker_id: "II".to_string(),
+                iec_61162_450_sfi: "II0001".to_string(),
                 sentences_0183: vec![
                     SentenceSchedule { kind: Sentence0183Kind::RSA, enabled: true, interval_sec: 0.5, elapsed_sec: 0.0 },
                     SentenceSchedule { kind: Sentence0183Kind::RPM, enabled: true, interval_sec: 1.0, elapsed_sec: 0.25 },
