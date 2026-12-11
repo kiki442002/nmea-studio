@@ -145,6 +145,10 @@ impl PlotterState {
         let (rect, response) = ui.allocate_exact_size(canvas_size, Sense::click_and_drag());
 
         if response.hovered() {
+            let zoom_delta = ui.input(|i| i.zoom_delta());
+            if (zoom_delta - 1.0).abs() > 0.002 {
+                self.range_nm = (self.range_nm / zoom_delta as f64).clamp(0.1, 60.0);
+            }
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.5 {
                 let factor = (1.0 - scroll * 0.003).clamp(0.7, 1.4);
@@ -191,7 +195,7 @@ impl PlotterState {
                                 continue;
                             }
                             let p = self.latlon_to_screen(rect, tgt.latitude, tgt.longitude);
-                            if p.distance(click_pos) < 16.0 {
+                            if p.distance(click_pos) < 28.0 {
                                 found = Some(tgt.id);
                                 break;
                             }
