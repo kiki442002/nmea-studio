@@ -83,13 +83,20 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact_name: NMEA-Studio-Linux-x86_64
+            cross_arm64: false
+
+          - platform_name: Linux-arm64
+            os: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            artifact_name: NMEA-Studio-Linux-arm64
+            cross_arm64: true
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Linux GUI & Serial dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.cross_arm64
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -102,6 +109,33 @@ jobs:
             libxkbcommon-dev \
             libgtk-3-dev \
             libfontconfig1-dev
+
+      - name: Install Linux ARM64 cross-compilation dependencies
+        if: runner.os == 'Linux' && matrix.cross_arm64
+        run: |
+          set -euo pipefail
+          sudo dpkg --add-architecture arm64
+          sudo rm -f /etc/apt/sources.list.d/*.list
+          sudo sed -i -E 's|^deb (https?://)|deb [arch=amd64] \1|g' /etc/apt/sources.list
+          sudo sed -i -E '/arch=/!s|^deb \[([^]]*)\] (https?://)|deb [arch=amd64 \1] \2|g' /etc/apt/sources.list
+          sudo tee /etc/apt/sources.list.d/arm64.list > /dev/null << 'EOF'
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
+          EOF
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross \
+            libudev-dev:arm64
+          {
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
+            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc"
+            echo "PKG_CONFIG_ALLOW_CROSS=1"
+            echo "PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+            echo "PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig"
+          } >> "$GITHUB_ENV"
 
       - name: Install Rust toolchain for target ${{ matrix.target }}
         uses: dtolnay/rust-toolchain@stable
@@ -212,6 +246,7 @@ jobs:
 
           cp "target/${{ matrix.target }}/release/nmea-studio" "${PKG_DIR}/nmea-studio"
           chmod +x "${PKG_DIR}/nmea-studio"
+          file "${PKG_DIR}/nmea-studio"
           cp "assets/icon.png" "${PKG_DIR}/icon.png"
           cp README.md USER_MANUAL.md "${PKG_DIR}/"
 
